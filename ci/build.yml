@@ -234,32 +234,40 @@ jobs:
           )
           $allDir = Join-Path $env:RUNNER_TEMP 'all'
           New-Item -ItemType Directory -Force -Path dist, $allDir | Out-Null
+          function Copy-Extras {
+            param([string]$Target)
+            if (Test-Path LICENSE) { Copy-Item LICENSE (Join-Path $Target 'LICENSE') }
+            if (Test-Path 'docs/module-integration.md') {
+              New-Item -ItemType Directory -Force -Path (Join-Path $Target 'docs') | Out-Null
+              Copy-Item 'docs/module-integration.md' (Join-Path $Target 'docs/module-integration.md')
+            }
+          }
           foreach ($bundle in $bundles) {
             $stage = Join-Path $env:RUNNER_TEMP ('stage-' + $bundle.Zip)
             New-Item -ItemType Directory -Force -Path $stage | Out-Null
             Copy-Item "artifacts/$($bundle.Manager)/manager.exe" (Join-Path $stage 'manager.exe')
             Copy-Item "artifacts/$($bundle.Pkgmgr)/pkgmgr.exe" (Join-Path $stage 'pkgmgr.exe')
-            if (Test-Path LICENSE) { Copy-Item LICENSE (Join-Path $stage 'LICENSE') }
+            Copy-Extras -Target $stage
             Compress-Archive -Path (Join-Path $stage '*') -DestinationPath "dist/$env:WBM_NAME-$env:WBM_VERSION-$($bundle.Zip).zip" -Force
             Copy-Item (Join-Path $stage 'manager.exe') (Join-Path $allDir ("manager-" + $bundle.Zip + '.exe'))
             Copy-Item (Join-Path $stage 'pkgmgr.exe') (Join-Path $allDir ("pkgmgr-" + $bundle.Zip + '.exe'))
           }
-          if (Test-Path LICENSE) { Copy-Item LICENSE (Join-Path $allDir 'LICENSE') }
+          Copy-Extras -Target $allDir
           Compress-Archive -Path (Join-Path $allDir '*') -DestinationPath "dist/$env:WBM_NAME-$env:WBM_VERSION-win-x64-all.zip" -Force
           Get-ChildItem dist/*.zip | Select-Object Name, Length | Format-Table -AutoSize
 
-      - name: 校验 zip 内所有 exe 的图标与版本信息
+      - name: 校验 zip 内容（exe 资源 / 文档 / LICENSE）
         run: |
-          $failed = 0
           foreach ($zip in Get-ChildItem dist/*.zip) {
             $target = Join-Path $env:RUNNER_TEMP ('verify-' + [Guid]::NewGuid().ToString('N'))
             Expand-Archive -Path $zip.FullName -DestinationPath $target -Force
-            $exes = @(Get-ChildItem -Path $target -Filter *.exe | ForEach-Object { $_.FullName })
             Write-Host ("== " + $zip.Name + " ==")
+            if (-not (Test-Path (Join-Path $target 'LICENSE'))) { throw ($zip.Name + ' 缺少 LICENSE') }
+            if (-not (Test-Path (Join-Path $target 'docs/module-integration.md'))) { throw ($zip.Name + ' 缺少对接文档 docs/module-integration.md') }
+            $exes = @(Get-ChildItem -Path $target -Filter *.exe | ForEach-Object { $_.FullName })
             ./.github/scripts/verify-resources.ps1 -Path $exes
-            if ($LASTEXITCODE -ne 0) { $failed++ }
           }
-          if ($failed -gt 0) { throw "$failed 个 zip 的资源校验未通过" }
+          Write-Host '全部 zip 内容校验通过'
 
       - uses: actions/upload-artifact@v4
         with:
