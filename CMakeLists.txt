@@ -7,6 +7,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 enable_language(RC)
 
+# MSYS2/binutils 的 windres 不支持 GCC 风格的 -MD/-MF 依赖文件选项（CMake 4 默认会注入）
+if(NOT MSVC)
+    set(CMAKE_DEPFILE_FLAGS_RC "")
+endif()
+
 # 图标以 icon.ico.b64 文本保存（便于纯文本仓库分发），缺失或损坏时在本机还原
 find_program(WBM_POWERSHELL NAMES pwsh powershell)
 if(WBM_POWERSHELL)
@@ -43,7 +48,9 @@ add_executable(manager
     src/manager.rc
 )
 
-target_compile_definitions(manager PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_definitions(manager PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+    # std::getenv 在 MSVC/ucrt 下被标记为不安全函数，这里显式关闭该警告
+    _CRT_SECURE_NO_WARNINGS)
 # manager.rc 内的 "icon.ico" 通过头文件搜索路径解析（rc.exe / windres 都会接收该目录）
 target_include_directories(manager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(manager PRIVATE winhttp bcrypt)

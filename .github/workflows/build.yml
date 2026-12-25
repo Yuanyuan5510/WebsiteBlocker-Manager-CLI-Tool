@@ -195,9 +195,19 @@ jobs:
       - name: 编译（CMake + Ninja + ${{ matrix.compiler }}）
         if: matrix.method == 'cmake'
         run: |
+          # runner 预装的 LLVM clang++ 是 MSVC 目标，必须锁定 MSYS2 UCRT64 里的编译器与 windres
+          $cxx = (Get-Command '${{ matrix.compiler }}' -All -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Source -like '*\ucrt64\bin\*' } | Select-Object -First 1).Source
+          if (-not $cxx) { throw ("PATH 中未找到 MSYS2 UCRT64 的 " + '${{ matrix.compiler }}') }
+          $windres = (Get-Command windres -All -ErrorAction SilentlyContinue |
+                      Where-Object { $_.Source -like '*\ucrt64\bin\*' } | Select-Object -First 1).Source
+          if (-not $windres) { throw 'PATH 中未找到 MSYS2 UCRT64 的 windres' }
+          Write-Host "CXX=$cxx"
+          Write-Host "RC=$windres"
           $cfg = & cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_CXX_COMPILER='${{ matrix.compiler }}' `
-            -DCMAKE_RC_COMPILER=windres `
+            "-DCMAKE_CXX_COMPILER=$cxx" `
+            "-DCMAKE_RC_COMPILER=$windres" `
+            -DCMAKE_CXX_COMPILER_TARGET=x86_64-w64-mingw32 `
             -DWBM_BUILD_TESTS=ON 2>&1
           $cfg | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) {
