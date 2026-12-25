@@ -52,6 +52,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
+          # 与本地验证通过的版本对齐，避免 rustfmt/clippy 规则随版本漂移
+          toolchain: "1.98.1"
           targets: ${{ matrix.target }}
           components: rustfmt, clippy
 
@@ -59,10 +61,18 @@ jobs:
         if: matrix.toolchain == 'msvc'
         working-directory: pkg
         run: |
-          cargo fmt --all -- --check
-          if ($LASTEXITCODE -ne 0) { throw 'rustfmt 检查未通过' }
-          cargo clippy --all-targets --locked -- -D warnings
-          if ($LASTEXITCODE -ne 0) { throw 'clippy 检查未通过' }
+          $fmt = & cargo fmt --all -- --check 2>&1
+          $fmt | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            ($fmt | Select-String -Pattern 'Diff in|错误|error' | Select-Object -First 5) | ForEach-Object { Write-Host ("::error::" + $_.Line) }
+            throw 'rustfmt 检查未通过'
+          }
+          $clippy = & cargo clippy --all-targets --locked -- -D warnings 2>&1
+          $clippy | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            ($clippy | Select-String -Pattern '^error|^warning: unused|错误' | Select-Object -First 5) | ForEach-Object { Write-Host ("::error::" + $_.Line) }
+            throw 'clippy 检查未通过'
+          }
 
       - name: 编译 pkgmgr
         working-directory: pkg
@@ -173,19 +183,32 @@ jobs:
       - name: 编译（CMake + Ninja + ${{ matrix.compiler }}）
         if: matrix.method == 'cmake'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+          $cfg = & cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_CXX_COMPILER='${{ matrix.compiler }}' `
             -DCMAKE_RC_COMPILER=windres `
-            -DWBM_BUILD_TESTS=ON
-          if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
-          cmake --build build --parallel
-          if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+            -DWBM_BUILD_TESTS=ON 2>&1
+          $cfg | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            ($cfg | Select-String -Pattern 'CMake Error|error|错误' | Select-Object -First 5) | ForEach-Object { Write-Host ("::error::" + $_.Line) }
+            throw 'CMake 配置失败'
+          }
+          $build = & cmake --build build --parallel 2>&1
+          $build | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            ($build | Select-String -Pattern 'error|错误|undefined reference|cannot find' | Select-Object -First 5) | ForEach-Object { Write-Host ("::error::" + $_.Line) }
+            throw '编译失败'
+          }
 
       - name: 编译（build.ps1 直接调用 ${{ matrix.compiler }}）
         if: matrix.method == 'script'
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          ./build.ps1 -Compiler '${{ matrix.compiler }}' -Output dist/manager.exe
+          $out = & ./build.ps1 -Compiler '${{ matrix.compiler }}' -Output dist/manager.exe 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            ($out | Select-String -Pattern 'error|错误|undefined reference|cannot find|无法' | Select-Object -First 5) | ForEach-Object { Write-Host ("::error::" + $_.Line) }
+            throw '脚本编译失败'
+          }
 
       - name: 整理产物并校验资源
         run: |
