@@ -1,0 +1,2 @@
+name: probe2
+on: workflow_dispatch
