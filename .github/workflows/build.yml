@@ -33,7 +33,7 @@ jobs:
           - toolchain: gnu
             target: x86_64-pc-windows-gnu
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 准备 MSVC 工具链（提供 rc.exe）
         if: matrix.toolchain == 'msvc'
@@ -45,17 +45,20 @@ jobs:
         if: matrix.toolchain == 'gnu'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
-          install: mingw-w64-x86_64-gcc
+          install: mingw-w64-ucrt-x86_64-gcc
           path-type: inherit
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          # 与本地验证通过的版本对齐，避免 rustfmt/clippy 规则随版本漂移
-          toolchain: "1.98.1"
-          targets: ${{ matrix.target }}
-          components: rustfmt, clippy
+      - name: 安装 Rust 工具链
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { throw '安装 Rust 工具链失败' }
+          rustup default 1.98.1
+          rustup target add ${{ matrix.target }}
+          if ($LASTEXITCODE -ne 0) { throw '安装目标平台失败' }
+          rustc --version
+          cargo --version
 
       - name: 代码检查（rustfmt / clippy）
         if: matrix.toolchain == 'msvc'
@@ -84,7 +87,7 @@ jobs:
         run: |
           ./.github/scripts/verify-resources.ps1 -Path "pkg/target/${{ matrix.target }}/release/pkgmgr.exe"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: pkgmgr-${{ matrix.toolchain }}
           path: pkg/target/${{ matrix.target }}/release/pkgmgr.exe
@@ -107,13 +110,22 @@ jobs:
             arch: x64
             devcmd: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 准备 MSVC 环境（Ninja 需要）
         if: matrix.devcmd
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.arch }}
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw '未找到 Visual Studio（VC 工具集缺失）' }
+          $bat = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
+          if (-not (Test-Path $bat)) { throw "缺少 $bat" }
+          cmd /c "call `"$bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([A-Za-z_][A-Za-z0-9_()]*)=(.*)$') {
+              ($Matches[1] + '=' + $Matches[2].TrimEnd("`r")) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+          Write-Host "已导入 MSVC 环境：$bat"
 
       - name: 配置（CMake + ${{ matrix.generator }}）
         run: |
@@ -140,7 +152,7 @@ jobs:
           ./dist/manager.exe version
           if ($LASTEXITCODE -ne 0) { throw 'manager version 执行失败' }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: manager-${{ matrix.name }}
           path: dist/manager.exe
@@ -167,17 +179,17 @@ jobs:
             method: cmake
             test: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-clang
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-clang
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
           path-type: inherit
 
       - name: 编译（CMake + Ninja + ${{ matrix.compiler }}）
@@ -229,7 +241,7 @@ jobs:
           ./tests/m2_tests.ps1 -Manager dist/manager.exe -Stub build/stub_module.exe
           if ($LASTEXITCODE -ne 0) { throw 'M2 验收测试未通过' }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: manager-${{ matrix.name }}
           path: dist/manager.exe
@@ -241,9 +253,9 @@ jobs:
     needs: [pkgmgr, manager-msvc, manager-mingw]
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: artifacts
 
@@ -292,7 +304,7 @@ jobs:
           }
           Write-Host '全部 zip 内容校验通过'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: zips
           path: dist/*.zip
@@ -307,7 +319,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: dist
 

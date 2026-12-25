@@ -32,7 +32,10 @@ fn main() {
             return;
         }
     };
-    let icon_dir = icon.parent().map(Path::to_path_buf).unwrap_or_else(|| manifest_dir.clone());
+    let icon_dir = icon
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| manifest_dir.clone());
 
     // 目标工具链决定优先顺序：MSVC 目标先试 rc.exe，GNU 目标先试 windres
     let msvc_target = env::var("CARGO_CFG_TARGET_ENV")
@@ -76,7 +79,9 @@ fn resolve_icon(manifest_dir: &Path, out_dir: &Path) -> Option<PathBuf> {
 
 fn is_valid_ico(path: &Path) -> bool {
     match fs::read(path) {
-        Ok(bytes) => bytes.len() >= 6 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0,
+        Ok(bytes) => {
+            bytes.len() >= 6 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0
+        }
         Err(_) => false,
     }
 }
