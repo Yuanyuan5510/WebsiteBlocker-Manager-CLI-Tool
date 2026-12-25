@@ -1,0 +1,290 @@
+name: 构建与检查
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  WBM_NAME: WebsiteBlocker-Manager-CLI
+  WBM_VERSION: "0.0.1"
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  # ---------------------------------------------------------------- Rust 组件
+  pkgmgr:
+    name: pkgmgr / ${{ matrix.toolchain }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - toolchain: msvc
+            target: x86_64-pc-windows-msvc
+          - toolchain: gnu
+            target: x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备 MSVC 工具链（提供 rc.exe）
+        if: matrix.toolchain == 'msvc'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: 准备 MinGW-w64 工具链（提供 gcc 与 windres）
+        if: matrix.toolchain == 'gnu'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+          path-type: inherit
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+
+      - name: 代码检查（rustfmt / clippy）
+        if: matrix.toolchain == 'msvc'
+        working-directory: pkg
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw 'rustfmt 检查未通过' }
+          cargo clippy --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'clippy 检查未通过' }
+
+      - name: 编译 pkgmgr
+        working-directory: pkg
+        run: |
+          cargo build --release --target ${{ matrix.target }} --locked
+          if ($LASTEXITCODE -ne 0) { throw 'cargo build 失败' }
+
+      - name: 校验图标与版本信息
+        run: |
+          ./.github/scripts/verify-resources.ps1 -Path "pkg/target/${{ matrix.target }}/release/pkgmgr.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkgmgr-${{ matrix.toolchain }}
+          path: pkg/target/${{ matrix.target }}/release/pkgmgr.exe
+          if-no-files-found: error
+
+  # ------------------------------------------------------- manager: MSVC 工具链
+  manager-msvc:
+    name: manager / ${{ matrix.name }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: msvc-x64-vs2022
+            generator: Visual Studio 17 2022
+            arch: x64
+            devcmd: false
+          - name: msvc-x64-ninja
+            generator: Ninja
+            arch: x64
+            devcmd: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备 MSVC 环境（Ninja 需要）
+        if: matrix.devcmd
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch }}
+
+      - name: 配置（CMake + ${{ matrix.generator }}）
+        run: |
+          $archArgs = @()
+          if ('${{ matrix.generator }}' -like 'Visual Studio*') { $archArgs = @('-A', '${{ matrix.arch }}') }
+          cmake -S . -B build -G '${{ matrix.generator }}' @archArgs -DWBM_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
+
+      - name: 编译
+        run: |
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+
+      - name: 整理产物并校验资源
+        run: |
+          $exe = Get-ChildItem -Path build -Recurse -Filter manager.exe | Select-Object -First 1
+          if (-not $exe) { throw '未找到 manager.exe' }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $exe.FullName dist/manager.exe -Force
+          ./.github/scripts/verify-resources.ps1 -Path dist/manager.exe
+
+      - name: 冒烟测试
+        run: |
+          ./dist/manager.exe version
+          if ($LASTEXITCODE -ne 0) { throw 'manager version 执行失败' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-${{ matrix.name }}
+          path: dist/manager.exe
+          if-no-files-found: error
+
+  # --------------------------------------------- manager: MinGW GCC / Clang 工具链
+  manager-mingw:
+    name: manager / ${{ matrix.name }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mingw-gcc-cmake
+            compiler: g++
+            method: cmake
+            test: true
+          - name: mingw-gcc-script
+            compiler: g++
+            method: script
+            test: false
+          - name: mingw-clang-cmake
+            compiler: clang++
+            method: cmake
+            test: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-clang
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+          path-type: inherit
+
+      - name: 编译（CMake + Ninja + ${{ matrix.compiler }}）
+        if: matrix.method == 'cmake'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_CXX_COMPILER='${{ matrix.compiler }}' `
+            -DCMAKE_RC_COMPILER=windres `
+            -DWBM_BUILD_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
+          cmake --build build --parallel
+          if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+
+      - name: 编译（build.ps1 直接调用 ${{ matrix.compiler }}）
+        if: matrix.method == 'script'
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          ./build.ps1 -Compiler '${{ matrix.compiler }}' -Output dist/manager.exe
+
+      - name: 整理产物并校验资源
+        run: |
+          if ('${{ matrix.method }}' -eq 'cmake') {
+            New-Item -ItemType Directory -Force -Path dist | Out-Null
+            Copy-Item build/manager.exe dist/manager.exe -Force
+          }
+          ./.github/scripts/verify-resources.ps1 -Path dist/manager.exe
+
+      - name: 冒烟测试
+        run: |
+          ./dist/manager.exe version
+          if ($LASTEXITCODE -ne 0) { throw 'manager version 执行失败' }
+
+      - name: M2 验收测试（Job / 管道 IPC / 崩溃重启 / 停-换-启）
+        if: matrix.test
+        run: |
+          ./tests/m2_tests.ps1 -Manager dist/manager.exe -Stub build/stub_module.exe
+          if ($LASTEXITCODE -ne 0) { throw 'M2 验收测试未通过' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-${{ matrix.name }}
+          path: dist/manager.exe
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------ 打包 zip
+  package:
+    name: 打包 zip
+    needs: [pkgmgr, manager-msvc, manager-mingw]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: 组装各配置 zip
+        run: |
+          $bundles = @(
+            @{ Zip = 'win-x64-msvc';        Manager = 'manager-msvc-x64-vs2022';   Pkgmgr = 'pkgmgr-msvc' },
+            @{ Zip = 'win-x64-msvc-ninja';  Manager = 'manager-msvc-x64-ninja';   Pkgmgr = 'pkgmgr-msvc' },
+            @{ Zip = 'win-x64-mingw-gcc';   Manager = 'manager-mingw-gcc-cmake';  Pkgmgr = 'pkgmgr-gnu' },
+            @{ Zip = 'win-x64-mingw-clang'; Manager = 'manager-mingw-clang-cmake'; Pkgmgr = 'pkgmgr-gnu' }
+          )
+          $allDir = Join-Path $env:RUNNER_TEMP 'all'
+          New-Item -ItemType Directory -Force -Path dist, $allDir | Out-Null
+          foreach ($bundle in $bundles) {
+            $stage = Join-Path $env:RUNNER_TEMP ('stage-' + $bundle.Zip)
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+            Copy-Item "artifacts/$($bundle.Manager)/manager.exe" (Join-Path $stage 'manager.exe')
+            Copy-Item "artifacts/$($bundle.Pkgmgr)/pkgmgr.exe" (Join-Path $stage 'pkgmgr.exe')
+            if (Test-Path LICENSE) { Copy-Item LICENSE (Join-Path $stage 'LICENSE') }
+            Compress-Archive -Path (Join-Path $stage '*') -DestinationPath "dist/$env:WBM_NAME-$env:WBM_VERSION-$($bundle.Zip).zip" -Force
+            Copy-Item (Join-Path $stage 'manager.exe') (Join-Path $allDir ("manager-" + $bundle.Zip + '.exe'))
+            Copy-Item (Join-Path $stage 'pkgmgr.exe') (Join-Path $allDir ("pkgmgr-" + $bundle.Zip + '.exe'))
+          }
+          if (Test-Path LICENSE) { Copy-Item LICENSE (Join-Path $allDir 'LICENSE') }
+          Compress-Archive -Path (Join-Path $allDir '*') -DestinationPath "dist/$env:WBM_NAME-$env:WBM_VERSION-win-x64-all.zip" -Force
+          Get-ChildItem dist/*.zip | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: 校验 zip 内所有 exe 的图标与版本信息
+        run: |
+          $failed = 0
+          foreach ($zip in Get-ChildItem dist/*.zip) {
+            $target = Join-Path $env:RUNNER_TEMP ('verify-' + [Guid]::NewGuid().ToString('N'))
+            Expand-Archive -Path $zip.FullName -DestinationPath $target -Force
+            $exes = @(Get-ChildItem -Path $target -Filter *.exe | ForEach-Object { $_.FullName })
+            Write-Host ("== " + $zip.Name + " ==")
+            ./.github/scripts/verify-resources.ps1 -Path $exes
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          if ($failed -gt 0) { throw "$failed 个 zip 的资源校验未通过" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zips
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # ------------------------------------------------------- 打 tag 时发布 Release
+  release:
+    name: 发布 Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: 上传 zip 到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $zips = @(Get-ChildItem -Recurse -Path dist -Filter *.zip | ForEach-Object { $_.FullName })
+          if ($zips.Count -eq 0) { throw '没有找到可发布的 zip' }
+          gh release create '${{ github.ref_name }}' @zips --repo '${{ github.repository }}' --title "WebsiteBlocker Manager CLI ${{ github.ref_name }}" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create 失败' }
