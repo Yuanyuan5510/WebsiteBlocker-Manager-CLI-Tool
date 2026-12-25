@@ -48,11 +48,11 @@ if ($LASTEXITCODE -ne 0) {
 
 $flags = @(
     "-std=c++17", "-O2", "-static",
-    "-finput-charset=UTF-8", "-fexec-charset=UTF-8",
     "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX"
 )
 if ($Compiler -eq "g++") {
-    $flags += @("-static-libgcc", "-static-libstdc++")
+    # clang 的驱动不支持 -fexec-charset，字符集选项只给 g++
+    $flags += @("-finput-charset=UTF-8", "-fexec-charset=UTF-8", "-static-libgcc", "-static-libstdc++")
 }
 
 & $Compiler @flags $sources $res -lwinhttp -lbcrypt -o $output

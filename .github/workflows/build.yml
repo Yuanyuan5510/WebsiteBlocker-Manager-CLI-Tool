@@ -201,13 +201,13 @@ jobs:
             -DWBM_BUILD_TESTS=ON 2>&1
           $cfg | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) {
-            ($cfg | Select-String -Pattern 'CMake Error|error|错误' | Select-Object -First 5) | ForEach-Object { Write-Host ("::error::" + $_.Line) }
+            ($cfg | Select-Object -Last 30) | ForEach-Object { Write-Host ("::error::" + ("" + $_).Trim()) }
             throw 'CMake 配置失败'
           }
           $build = & cmake --build build --parallel 2>&1
           $build | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) {
-            ($build | Select-String -Pattern 'error|错误|undefined reference|cannot find' | Select-Object -First 5) | ForEach-Object { Write-Host ("::error::" + $_.Line) }
+            ($build | Select-Object -Last 30) | ForEach-Object { Write-Host ("::error::" + ("" + $_).Trim()) }
             throw '编译失败'
           }
 
@@ -218,7 +218,7 @@ jobs:
           $out = & ./build.ps1 -Compiler '${{ matrix.compiler }}' -Output dist/manager.exe 2>&1
           $out | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) {
-            ($out | Select-String -Pattern 'error|错误|undefined reference|cannot find|无法' | Select-Object -First 5) | ForEach-Object { Write-Host ("::error::" + $_.Line) }
+            ($out | Select-Object -Last 30) | ForEach-Object { Write-Host ("::error::" + ("" + $_).Trim()) }
             throw '脚本编译失败'
           }
 
