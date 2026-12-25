@@ -192,35 +192,17 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
           path-type: inherit
 
-      - name: 编译（CMake + Ninja + ${{ matrix.compiler }}）
+      - name: 编译（MSYS2 UCRT64 + CMake + Ninja + ${{ matrix.compiler }}）
         if: matrix.method == 'cmake'
+        shell: msys2 {0}
         run: |
-          # PATH 里的 g++/clang++ 可能是 MSYS 的入口或 runner 预装 LLVM，这里从 pacman 推导 MSYS2 根目录，
-          # 直接锁定 UCRT64 下的编译器与 windres（绝对路径，避免解析到 MSVC 目标的 clang++）
-          $pacman = (Get-Command pacman -ErrorAction SilentlyContinue).Source
-          $msysRoot = if ($pacman) { Split-Path (Split-Path $pacman) } else { 'C:\msys64' }
-          $bin = Join-Path $msysRoot 'ucrt64\bin'
-          $cxx = Join-Path $bin ('${{ matrix.compiler }}' + '.exe')
-          $windres = Join-Path $bin 'windres.exe'
-          if (-not (Test-Path $cxx)) { throw "未找到 MSYS2 UCRT64 编译器：$cxx" }
-          if (-not (Test-Path $windres)) { throw "未找到 MSYS2 UCRT64 的 windres：$windres" }
-          Write-Host "CXX=$cxx"
-          Write-Host "RC=$windres"
-          $cfg = & cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            "-DCMAKE_CXX_COMPILER=$cxx" `
-            "-DCMAKE_RC_COMPILER=$windres" `
-            -DWBM_BUILD_TESTS=ON 2>&1
-          $cfg | ForEach-Object { Write-Host $_ }
-          if ($LASTEXITCODE -ne 0) {
-            ($cfg | Select-Object -Last 30) | ForEach-Object { Write-Host ("::error::" + ("" + $_).Trim()) }
-            throw 'CMake 配置失败'
-          }
-          $build = & cmake --build build --parallel 2>&1
-          $build | ForEach-Object { Write-Host $_ }
-          if ($LASTEXITCODE -ne 0) {
-            ($build | Select-Object -Last 30) | ForEach-Object { Write-Host ("::error::" + ("" + $_).Trim()) }
-            throw '编译失败'
-          }
+          # 在 MSYS2 环境内执行：g++/clang++/windres 均来自 UCRT64，不会被 runner 预装 LLVM 抢占
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
+            -DCMAKE_RC_COMPILER=windres \
+            -DWBM_BUILD_TESTS=ON
+          cmake --build build --parallel
 
       - name: 编译（build.ps1 直接调用 ${{ matrix.compiler }}）
         if: matrix.method == 'script'
