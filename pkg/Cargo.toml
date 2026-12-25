@@ -1,0 +1,20 @@
+[package]
+name = "pkgmgr"
+version = "0.0.1"
+edition = "2021"
+description = "WebsiteBlocker Manager package helper"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# down 0.2.3 基于 compio 运行时（后续版本已切换到自研 hio，故锁定该版本）
+down = "=0.2.3"
+compio = { version = "0.19.2", features = ["runtime"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
