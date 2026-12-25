@@ -1,0 +1,14 @@
+# 构建产物
+build/
+build-*/
+dist/
+pkg/target/
+tests/bin/
+
+# 中间文件
+*.exe
+*.o
+*.obj
+*.res
+*.pdb
+*.ilk
